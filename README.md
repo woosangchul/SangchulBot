@@ -79,3 +79,25 @@ enable-linger는 로그인하지 않아도 이 계정의 user systemd 서비스�
 이 버전에서는 읽기 전용 상태 조회만 제공하고, 임의 shell 명령 실행, 파일 삭제, 서비스 재시작, 포트 개방을 지원하지 않는다. 설정 파일은 저장소나 ZIP에 포함하지 않는다.
 
 테스트: 로컬 Linux의 표준 라이브러리 기반 단위 테스트 5개 및 Python 컴파일 검증을 수행했다. 실제 Raspberry Pi와 Discord Gateway 접속은 설정 후 확인해야 한다.
+
+## 6. 가계부 연동 (선택)
+
+자산포트폴리오 웹앱의 공유 가계부와 연동해, 전용 채널에 올라온 입출금 알림을 Gemini로 분석해 자동 등록한다. `config.json`에 `ledger` 항목이 없으면 이 기능은 꺼진다.
+
+```json
+{
+  "token": "...", "owner_id": 1, "guild_id": 2, "channel_id": 3,
+  "ledger": {
+    "channel_id": 4,
+    "api_base_url": "https://내-가계부.vercel.app",
+    "bot_api_secret": "웹앱 BOT_API_SECRET과 동일한 값",
+    "gemini_api_key": "...",
+    "gemini_model": "gemini-2.5-flash"
+  }
+}
+```
+
+- `ledger.channel_id`는 서버 상태용 `channel_id`와 **다른** 채널이어야 한다. 가계부를 함께 쓰는 가족(예: 배우자)이 이 채널을 볼 수 있어야 한다.
+- 웹 설정 → 디스코드 연동에서 코드를 발급하고, 이 채널에 `연동 코드`를 보내면 해당 디스코드 계정이 가계부에 연결된다. 연동된 계정이 올린 입출금 메시지는 즉시 등록되고, 답장의 `취소` 버튼으로 되돌릴 수 있다.
+- 웹훅/다른 봇이 보낸 메시지는 사용자 ID를 알 수 없어 처리하지 않는다. 알림은 사람 계정으로 올려야 한다.
+- 설정 변경 후 `pip install -r requirements.txt`(google-genai 추가)와 서비스 재시작이 필요하다.
