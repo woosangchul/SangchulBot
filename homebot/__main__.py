@@ -6,6 +6,7 @@ import discord
 from discord import app_commands
 
 from .config import Config, load_config
+from .ledger import LedgerService
 from .router import HELP, run_tool, select_tool
 
 LOG = logging.getLogger("homebot")
@@ -23,6 +24,7 @@ class HomeBot(discord.Client):
         self.tree = app_commands.CommandTree(self)
         self.last_message = 0.0
         self.tool_lock = asyncio.Lock()
+        self.ledger = LedgerService(config.ledger) if config.ledger else None
 
         @self.tree.command(name="ping", description="디스코드 봇 연결 확인")
         async def ping(interaction: discord.Interaction):
@@ -45,6 +47,11 @@ class HomeBot(discord.Client):
         self.tree.copy_global_to(guild=guild)
         commands = await self.tree.sync(guild=guild)
         LOG.info("서버 전용 슬래시 명령 %d개 등록", len(commands))
+
+    async def close(self):
+        if self.ledger:
+            await self.ledger.close()
+        await super().close()
 
     async def on_ready(self):
         LOG.info("Discord 연결 완료: %s", self.user)
@@ -69,6 +76,18 @@ class HomeBot(discord.Client):
 
     async def on_message(self, message: discord.Message):
         if message.author.bot or message.webhook_id or message.guild is None:
+            return
+        # 가계부 전용 채널: 연동된 가족 누구나 사용 (서버 상태 도구와 분리)
+        ledger = self.ledger
+        if (
+            ledger
+            and message.guild.id == self.settings.guild_id
+            and message.channel.id == ledger.config.channel_id
+        ):
+            try:
+                await ledger.handle_message(message)
+            except Exception:
+                LOG.exception("가계부 메시지 처리 실패")
             return
         if not self.settings.allows(message.author.id, message.guild.id, message.channel.id):
             return
