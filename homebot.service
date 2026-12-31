@@ -1,0 +1,15 @@
+[Unit]
+Description=HomeBot personal Discord agent
+
+[Service]
+Type=simple
+WorkingDirectory=%h/homebot
+ExecStart=%h/homebot/.venv/bin/python -m homebot
+Restart=on-failure
+RestartSec=15
+NoNewPrivileges=true
+UMask=0077
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target
