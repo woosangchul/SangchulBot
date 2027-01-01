@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import time
 from typing import Any, Optional
 
 import aiohttp
@@ -14,6 +15,8 @@ from .config import LedgerConfig
 LOG = logging.getLogger("homebot.ledger")
 
 LINK_RE = re.compile(r"^연동\s+([A-Za-z0-9]{6,12})$")
+CODE_RE = re.compile(r"^[A-Za-z0-9]{6,12}$")
+LINK_COOLDOWN = 20.0
 MAX_TEXT = 1000
 MAX_AMOUNT = 10_000_000_000
 API_TIMEOUT = aiohttp.ClientTimeout(total=15)
@@ -32,6 +35,12 @@ class Extraction(BaseModel):
 def parse_link_command(text: str) -> str | None:
     match = LINK_RE.match(text.strip())
     return match.group(1) if match else None
+
+
+def normalize_code(text: str) -> str | None:
+    """/가계부연동 입력값 정규화. '연동 A1B2C3D4' 또는 'A1B2C3D4' 모두 허용."""
+    text = text.strip()
+    return parse_link_command(text) or (text if CODE_RE.match(text) else None)
 
 
 def sanitize(result: Extraction) -> dict[str, Any] | None:
@@ -99,6 +108,75 @@ class LedgerService:
         self.config = config
         self._session: aiohttp.ClientSession | None = None
         self._gemini = None
+        self._last_link: dict[int, float] = {}
+
+    async def create_webhook_link(self, interaction: discord.Interaction, raw_code: str) -> None:
+        """/가계부연동: 알림용 웹훅을 만들어 연동 코드로 가계부에 연결하고, 웹훅 주소를 본인에게만 전달."""
+        code = normalize_code(raw_code)
+        if code is None:
+            await interaction.response.send_message(
+                "연동 코드 형식이 올바르지 않습니다. 웹 설정 → 디스코드 연동에서 발급한 코드를 입력하세요.",
+                ephemeral=True,
+            )
+            return
+        now = time.monotonic()
+        if now - self._last_link.get(interaction.user.id, -LINK_COOLDOWN) < LINK_COOLDOWN:
+            await interaction.response.send_message(
+                "잠시 후 다시 시도해 주세요.", ephemeral=True
+            )
+            return
+        self._last_link[interaction.user.id] = now
+
+        channel = interaction.channel
+        if not isinstance(channel, discord.TextChannel):
+            await interaction.response.send_message(
+                "텍스트 채널에서만 사용할 수 있습니다.", ephemeral=True
+            )
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+
+        try:
+            webhook = await channel.create_webhook(
+                name=f"가계부-{interaction.user.display_name}"[:80],
+                reason=f"가계부 연동 ({interaction.user})",
+            )
+        except discord.Forbidden:
+            await interaction.followup.send(
+                "봇에 '웹훅 관리' 권한이 없습니다. 채널 권한에서 봇에 웹훅 관리를 허용해 주세요.",
+                ephemeral=True,
+            )
+            return
+        except discord.HTTPException:
+            LOG.exception("웹훅 생성 실패")
+            await interaction.followup.send("웹훅을 만들지 못했습니다. 잠시 후 다시 시도해 주세요.", ephemeral=True)
+            return
+
+        status, data = await self.api(
+            "POST",
+            "/api/discord/link",
+            json={
+                "discord_user_id": str(webhook.id),
+                "discord_name": webhook.name or "웹훅",
+                "code": code,
+            },
+        )
+        if status != 200:
+            try:  # 연동 실패 시 고아 웹훅 정리
+                await webhook.delete(reason="가계부 연동 실패")
+            except discord.HTTPException:
+                LOG.exception("웹훅 정리 실패")
+            await interaction.followup.send(
+                f"❌ {data.get('error', '연동에 실패했습니다.')}", ephemeral=True
+            )
+            return
+
+        await interaction.followup.send(
+            f"✅ '{data.get('household_name', '가계부')}'에 연동되었습니다.\n"
+            "아래 웹훅 주소를 폰 알림 자동화 앱의 전송 대상(POST, JSON `content` 필드)에 넣으세요. "
+            "주소를 아는 사람은 누구나 가계부에 등록할 수 있으니 공유하지 마세요.\n\n"
+            f"{webhook.url}",
+            ephemeral=True,
+        )
 
     async def close(self):
         if self._session and not self._session.closed:
