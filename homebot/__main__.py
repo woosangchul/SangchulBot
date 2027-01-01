@@ -75,7 +75,10 @@ class HomeBot(discord.Client):
         await interaction.followup.send(result, ephemeral=True)
 
     async def on_message(self, message: discord.Message):
-        if message.author.bot or message.webhook_id or message.guild is None:
+        if message.guild is None:
+            return
+        # 다른 봇(자기 자신 포함)은 무시하되, 웹훅 메시지는 가계부 채널에서 허용
+        if message.author.bot and not message.webhook_id:
             return
         # 가계부 전용 채널: 연동된 가족 누구나 사용 (서버 상태 도구와 분리)
         ledger = self.ledger
@@ -88,6 +91,8 @@ class HomeBot(discord.Client):
                 await ledger.handle_message(message)
             except Exception:
                 LOG.exception("가계부 메시지 처리 실패")
+            return
+        if message.webhook_id:  # 서버 상태 도구는 웹훅 불가
             return
         if not self.settings.allows(message.author.id, message.guild.id, message.channel.id):
             return
