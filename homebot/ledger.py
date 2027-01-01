@@ -71,17 +71,19 @@ def build_prompt(text: str, ctx: dict[str, Any]) -> str:
 
 
 class CancelView(discord.ui.View):
-    def __init__(self, service: "LedgerService", tx_id: str):
+    def __init__(self, service: "LedgerService", tx_id: str, webhook_id: int | None = None):
         super().__init__(timeout=3600)
         self.service = service
         self.tx_id = tx_id
+        # 웹훅으로 등록된 거래는 웹훅 ID 기준으로 취소 (웹훅은 버튼을 누를 수 없음)
+        self.webhook_id = webhook_id
 
     @discord.ui.button(label="취소", style=discord.ButtonStyle.danger, emoji="↩️")
     async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
         status, data = await self.service.api(
             "DELETE",
             f"/api/discord/transactions/{self.tx_id}",
-            params={"discord_user_id": str(interaction.user.id)},
+            params={"discord_user_id": str(self.webhook_id or interaction.user.id)},
         )
         if status == 200:
             button.disabled = True
@@ -149,11 +151,12 @@ class LedgerService:
             return None
 
     async def handle_message(self, message: discord.Message) -> None:
-        """전용 가계부 채널의 메시지를 처리 (사람 계정만)."""
+        """전용 가계부 채널의 메시지를 처리 (사람 계정 또는 웹훅)."""
         text = message.content.strip()
         if not text:
             return
-        uid = str(message.author.id)
+        # 웹훅 메시지는 작성자 ID가 없으므로 웹훅 ID를 연동 식별자로 사용
+        uid = str(message.webhook_id or message.author.id)
 
         code = parse_link_command(text)
         if code:
@@ -208,6 +211,6 @@ class LedgerService:
             f"✅ {'입금 +' if income else '출금 -'}{int(tx['amount']):,}원 등록\n"
             f"계좌: {tx['account_name']} · 분류: {tx.get('category_name') or '미분류'}\n"
             f"내역: {tx['memo'] or '-'}",
-            view=CancelView(self, tx["id"]),
+            view=CancelView(self, tx["id"], message.webhook_id),
             mention_author=False,
         )
