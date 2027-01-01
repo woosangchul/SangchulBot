@@ -42,6 +42,17 @@ class HomeBot(discord.Client):
         async def help_command(interaction: discord.Interaction):
             await self.reply_command(interaction, "help")
 
+        if self.ledger:
+
+            @self.tree.command(
+                name="가계부연동",
+                description="자산포트폴리오 연동 코드로 알림용 웹훅을 만들고 주소를 받습니다",
+            )
+            @app_commands.describe(code="웹 설정 > 디스코드 연동에서 발급한 코드")
+            @app_commands.rename(code="코드")
+            async def ledger_link(interaction: discord.Interaction, code: str):
+                await self.link_ledger(interaction, code)
+
     async def setup_hook(self):
         guild = discord.Object(id=self.settings.guild_id)
         self.tree.copy_global_to(guild=guild)
@@ -73,6 +84,27 @@ class HomeBot(discord.Client):
         await interaction.response.defer(ephemeral=True, thinking=True)
         result = await self.run_readonly(name)
         await interaction.followup.send(result, ephemeral=True)
+
+    async def link_ledger(self, interaction: discord.Interaction, code: str):
+        ledger = self.ledger
+        if (
+            ledger is None
+            or interaction.guild_id != self.settings.guild_id
+            or interaction.channel_id != ledger.config.channel_id
+        ):
+            await interaction.response.send_message(
+                "가계부 전용 채널에서만 사용할 수 있습니다.", ephemeral=True
+            )
+            return
+        try:
+            await ledger.create_webhook_link(interaction, code)
+        except Exception:
+            LOG.exception("/가계부연동 처리 실패")
+            message = "연동 중 오류가 발생했습니다. 로그를 확인해 주세요."
+            if interaction.response.is_done():
+                await interaction.followup.send(message, ephemeral=True)
+            else:
+                await interaction.response.send_message(message, ephemeral=True)
 
     async def on_message(self, message: discord.Message):
         if message.guild is None:
